@@ -11,7 +11,7 @@ from models.transaction import TransactionType, TransactionStatus
 
 class TransactionCreate(BaseModel):
     """Schema for creating a new transaction."""
-    amount: float = Field(..., gt=0, description="Transaction amount")
+    amount: float = Field(..., gt=0, allow_inf_nan=False, description="Transaction amount")
     transaction_type: TransactionType = Field(..., description="credit or debit")
     location: Optional[str] = Field(None, description="Location of transaction")
     # For simulation, simulator will optionally provide status or user_id
