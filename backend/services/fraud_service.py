@@ -28,6 +28,8 @@ class FraudDetectionService:
         )
         # Fit baseline model
         self.model.fit(self.X_train)
+        # Only amounts above this can be flagged by the model (see evaluate_transaction).
+        self.median_amount = float(np.median(self.X_train))
         print("Isolation Forest trained successfully.")
 
     def evaluate_transaction(self, amount: float, recent_txs: List) -> tuple[bool, float]:
@@ -36,24 +38,23 @@ class FraudDetectionService:
         Returns:
             (is_fraud: bool, anomaly_score: float)
         """
-        is_fraud = False
-        
-        # 1. Evaluate ML Anomaly Score
-        # score_samples returns negative scores for anomalies (lower is more anomalous). 
-        # Range is generally [-0.5, 0] or so. We normalize mathematically.
-        # Positive score -> Normal, Negative score -> Anomaly.
-        ml_score_raw = self.model.score_samples(np.array([[amount]]))[0]
-        
-        # Map raw roughly [-0.5, 0.2] to [0.0, 1.0]. Lower raw -> closer to 1.0 (fraud).
-        # We invert it so higher score = MORE anomalous.
-        # E.g., if raw = -0.3, anomaly_score = 0.8
-        anomaly_score = max(0.0, min(1.0, (-ml_score_raw / 0.5)))
-        
-        # 2. Rule-Based Engine
-        # Rule 1: High Transaction Amount Override
+        # Rule 1: High Transaction Amount Override. Checked before the model, which
+        # can't score amounts beyond float32 range.
         if amount > 10000:
-            is_fraud = True
-            anomaly_score = 1.0  # Max score
+            return True, 1.0
+
+        # ML Anomaly Score. score_samples is the negated anomaly score of Liu et al.
+        # (2008), so anomaly_score is in (0, 1], higher = more unusual. With this
+        # baseline, typical amounts score about 0.45-0.58 and the model's scores
+        # level off near 0.79; 0.95 and 1.0 come only from the rules.
+        raw = self.model.score_samples(np.array([[amount]]))[0]
+        anomaly_score = float(-raw)
+
+        # The model's own threshold (offset_, set by contamination=0.05), applied
+        # only above the median. Clipping the baseline at $5 leaves $6-$18 sparse, so
+        # the model also isolates small everyday payments; this flag is for unusually
+        # large ones. In practice amounts above about $338 are flagged.
+        is_fraud = bool(raw < self.model.offset_ and amount > self.median_amount)
 
         # Rule 2: Velocity Check (e.g., >3 transactions in last 60 seconds)
         # recent_txs comes sorted descending by timestamp
@@ -64,10 +65,6 @@ class FraudDetectionService:
             if len(rapid_txs) >= 3:
                 is_fraud = True
                 anomaly_score = max(anomaly_score, 0.95)
-
-        # ML Threshold override
-        if anomaly_score > 0.8:
-            is_fraud = True
 
         return is_fraud, round(anomaly_score, 4)
 
