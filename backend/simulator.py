@@ -1,3 +1,4 @@
+import http.client
 import urllib.request
 import urllib.error
 import json
@@ -11,12 +12,18 @@ BASE_URL = "http://localhost:8000/api/v1"
 # recent earlier transaction is always at least 66 s old, so within one run
 # ordinary traffic never trips it; an occasional burst trips it on purpose.
 # Every run posts as the same user, so restarting less than a minute after the
-# last transaction (or burst) can still flag up to the first three.
+# last transaction (or burst) can still flag up to the first three. This also
+# assumes each request finishes within REQUEST_TIMEOUT_S: a request the
+# simulator gives up on can still be saved later, right next to the following one.
 NORMAL_GAP_S = (22.0, 30.0)
 BURST_CHANCE = 0.05
 BURST_SIZE = 4  # the 4th transaction has 3 earlier ones within 60 s
 VELOCITY_WINDOW_S = 60
-REQUEST_TIMEOUT_S = 10
+REQUEST_TIMEOUT_S = 60
+# Network failures that should skip a transaction rather than end the run:
+# URLError, timeouts and resets are OSErrors; a response cut off mid-way raises
+# an HTTPException such as IncompleteRead.
+NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 def authenticate_simulator():
     """Registers if necessary, and logs in to get a token."""
@@ -80,10 +87,10 @@ def send_transaction(token, amount, tx_type, location):
                 try:
                     token = authenticate_simulator()
                     continue
-                except OSError as login_err:  # URLError, timeouts, dropped connections
+                except NETWORK_ERRORS as login_err:
                     print("Re-login failed, will retry on the next transaction:", login_err)
             print("Failed to insert transaction:", e.read().decode())
-        except OSError as e:  # URLError, timeouts, dropped connections
+        except NETWORK_ERRORS as e:
             print("Could not reach the API:", e)
         return token
     return token
