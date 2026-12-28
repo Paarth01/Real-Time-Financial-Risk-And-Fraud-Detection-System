@@ -23,7 +23,7 @@ export default function DashboardPage() {
     // 1. Fetch initial transactions
     const fetchTransactions = async () => {
       try {
-        const token = localStorage.getItem("token");
+        const token = localStorage.getItem("access_token");
         const res = await axios.get("http://localhost:8000/api/v1/transactions/", {
           headers: { Authorization: `Bearer ${token}` }
         });
@@ -35,7 +35,7 @@ export default function DashboardPage() {
     fetchTransactions();
 
     // 2. Connect WebSocket for Real-Time Feed
-    const token = localStorage.getItem("token");
+    const token = localStorage.getItem("access_token");
     if (token) {
       const wsUrl = `ws://localhost:8000/api/v1/transactions/ws?token=${token}`;
       wsRef.current = new WebSocket(wsUrl);
