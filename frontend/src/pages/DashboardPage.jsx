@@ -13,6 +13,17 @@ import {
   Clock
 } from "lucide-react";
 
+// Combine two lists of transactions: no duplicates, newest first, at most 50.
+// Sorting (rather than trusting arrival order) keeps the list right when an
+// older snapshot, a newer snapshot and live events arrive in any order.
+function mergeTransactions(incoming, current) {
+  const byId = new Map();
+  for (const t of [...current, ...incoming]) byId.set(t.id, t);
+  return [...byId.values()]
+    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+    .slice(0, 50);
+}
+
 export default function DashboardPage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -23,11 +34,12 @@ export default function DashboardPage() {
     // 1. Fetch initial transactions
     const fetchTransactions = async () => {
       try {
-        const token = localStorage.getItem("token");
+        const token = localStorage.getItem("access_token");
         const res = await axios.get("http://localhost:8000/api/v1/transactions/", {
           headers: { Authorization: `Bearer ${token}` }
         });
-        setTransactions(res.data);
+        // Keep anything the live feed delivered while this request was in flight.
+        setTransactions((prev) => mergeTransactions(res.data, prev));
       } catch (err) {
         console.error("Failed to fetch initial transactions", err);
       }
@@ -35,21 +47,30 @@ export default function DashboardPage() {
     fetchTransactions();
 
     // 2. Connect WebSocket for Real-Time Feed
-    const token = localStorage.getItem("token");
+    const token = localStorage.getItem("access_token");
     if (token) {
-      const wsUrl = `ws://localhost:8000/api/v1/transactions/ws?token=${token}`;
-      wsRef.current = new WebSocket(wsUrl);
+      const ws = new WebSocket("ws://localhost:8000/api/v1/transactions/ws");
+      wsRef.current = ws;
+      // Authenticate with the first message, so the token stays out of the URL
+      // (and out of the server's access log).
+      ws.onopen = () => ws.send(token);
 
-      wsRef.current.onmessage = (event) => {
+      ws.onmessage = (event) => {
         try {
-          const newTx = JSON.parse(event.data);
-          setTransactions((prev) => [newTx, ...prev].slice(0, 50)); // Keep latest 50
+          const msg = JSON.parse(event.data);
+          if (msg.type === "ready") {
+            // The socket is now registered: fetch again so a transaction saved
+            // between the first fetch and registration isn't missed.
+            fetchTransactions();
+            return;
+          }
+          setTransactions((prev) => mergeTransactions([msg], prev));
         } catch (e) {
           console.error("WS Parse Error:", e);
         }
       };
 
-      wsRef.current.onclose = () => {
+      ws.onclose = () => {
         console.log("WebSocket disconnected");
       };
     }
