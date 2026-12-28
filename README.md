@@ -1,5 +1,7 @@
 # FinShield: real-time transaction risk monitoring
 
+[![CI](https://github.com/Paarth01/Real-Time-Financial-Risk-And-Fraud-Detection-System/actions/workflows/ci.yml/badge.svg)](https://github.com/Paarth01/Real-Time-Financial-Risk-And-Fraud-Detection-System/actions/workflows/ci.yml)
+
 A full-stack learning project. Transactions are posted to a FastAPI backend
 (`POST /api/v1/transactions/`), which scores each one with two rules and an
 Isolation Forest. The result is pushed straight to the user's open dashboard
@@ -126,8 +128,8 @@ curl -X POST localhost:8000/api/v1/transactions/ \
 
 ### Prerequisites
 
-- Python 3.9–3.12. The pinned numpy 1.26 and scikit-learn 1.3 have no wheels
-  for 3.13 or later.
+- Python 3.10–3.12; CI tests both ends. The pinned numpy 1.26 and
+  scikit-learn 1.3 have no wheels for 3.13 or later.
 - Node.js 20.19 or a later 20.x release, or 22.12 or later, as Vite 8
   requires. Node 21 is not supported.
 - A PostgreSQL database, either local or hosted. `.env.example` shows a
@@ -199,7 +201,11 @@ There are 29 tests, and they run against a throwaway SQLite database
   - a socket is unregistered even when it ends with an error;
   - a bad token, no token, or a token in the URL is closed with code 1008.
 
-There is no CI yet, so run them locally.
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull
+request:
+
+- it runs these tests on Python 3.10 and 3.12;
+- it builds the frontend.
 
 ## Project structure
 
@@ -242,14 +248,16 @@ frontend/
 - **There are no schema migrations.** Tables come from
   `Base.metadata.create_all`, plus `migrate.py`. Alembic is installed but not
   set up.
-- **The project is unfinished in other ways:** there is no CI, no Docker setup
-  and no license file yet.
+- **The project is unfinished in other ways:**
+  - there is no Docker setup and no license file yet;
+  - CI builds the frontend but doesn't lint it, because `npm run lint` reports
+    two existing errors in `src/context/AuthContext.jsx`.
 
 ## Future work
 
 - Train and evaluate the model on a public labelled dataset, with more features
   (time, location, per-user history), and report precision and recall.
-- Run the tests in CI.
+- Fix the two lint errors and add `npm run lint` to CI.
 - Move the API URL into a Vite environment variable.
 - Fan WebSocket messages out through Redis pub/sub so several workers can
   serve them.
