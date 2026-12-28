@@ -11,11 +11,12 @@ BASE_URL = "http://localhost:8000/api/v1"
 # recent earlier transaction is always at least 66 s old, so within one run
 # ordinary traffic never trips it; an occasional burst trips it on purpose.
 # Every run posts as the same user, so restarting less than a minute after the
-# last transaction can still flag the first one or two.
+# last transaction (or burst) can still flag up to the first three.
 NORMAL_GAP_S = (22.0, 30.0)
 BURST_CHANCE = 0.05
-BURST_SIZE = 4  # the 4th transaction always has 3 earlier ones within 60 s
+BURST_SIZE = 4  # the 4th transaction has 3 earlier ones within 60 s
 VELOCITY_WINDOW_S = 60
+REQUEST_TIMEOUT_S = 10
 
 def authenticate_simulator():
     """Registers if necessary, and logs in to get a token."""
@@ -29,7 +30,7 @@ def authenticate_simulator():
             data=json.dumps({"username": username, "email": "sim@bot.com", "password": password}).encode("utf-8"),
             headers={"Content-Type": "application/json"}
         )
-        urllib.request.urlopen(req)
+        urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S)
         print("Simulator registered.")
     except urllib.error.HTTPError as e:
         # 400 likely means user already exists
@@ -42,7 +43,7 @@ def authenticate_simulator():
         data=json.dumps({"username": username, "password": password}).encode("utf-8"),
         headers={"Content-Type": "application/json"}
     )
-    with urllib.request.urlopen(req) as response:
+    with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as response:
         data = json.loads(response.read().decode())
         return data["access_token"]
 
@@ -50,7 +51,9 @@ def send_transaction(token, amount, tx_type, location):
     """Post one transaction and return the token to use next.
 
     Tokens expire after ACCESS_TOKEN_EXPIRE_MINUTES (30 by default). On a 401
-    the transaction is dropped and the simulator logs in again.
+    the simulator logs in again and resends the transaction once. Other errors,
+    including a failed login or an unreachable API, are logged and the
+    transaction is skipped, so a brief outage doesn't end the run.
     """
     tx_payload = {
         "amount": amount,
@@ -58,23 +61,31 @@ def send_transaction(token, amount, tx_type, location):
         "location": location
     }
 
-    req = urllib.request.Request(
-        f"{BASE_URL}/transactions/",
-        data=json.dumps(tx_payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}"
-        }
-    )
-    try:
-        with urllib.request.urlopen(req) as res:
-            res_data = json.loads(res.read().decode())
-            print(f"Inserted TX: ${res_data['amount']} ({res_data['status']}) at {res_data['location']}")
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
-            print("Token expired, logging in again.")
-            return authenticate_simulator()
-        print("Failed to insert transaction:", e.read().decode())
+    for attempt in range(2):
+        req = urllib.request.Request(
+            f"{BASE_URL}/transactions/",
+            data=json.dumps(tx_payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}"
+            }
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as res:
+                res_data = json.loads(res.read().decode())
+                print(f"Inserted TX: ${res_data['amount']} ({res_data['status']}) at {res_data['location']}")
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and attempt == 0:
+                print("Token expired, logging in again.")
+                try:
+                    token = authenticate_simulator()
+                    continue
+                except OSError as login_err:  # URLError, timeouts, dropped connections
+                    print("Re-login failed, will retry on the next transaction:", login_err)
+            print("Failed to insert transaction:", e.read().decode())
+        except OSError as e:  # URLError, timeouts, dropped connections
+            print("Could not reach the API:", e)
+        return token
     return token
 
 def start_simulation(token):
