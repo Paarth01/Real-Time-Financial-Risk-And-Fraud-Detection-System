@@ -128,8 +128,8 @@ curl -X POST localhost:8000/api/v1/transactions/ \
 
 ### Prerequisites
 
-- Python 3.9–3.12. The pinned numpy 1.26 and scikit-learn 1.3 have no wheels
-  for 3.13 or later.
+- Python 3.10–3.12; CI tests both ends. The pinned numpy 1.26 and
+  scikit-learn 1.3 have no wheels for 3.13 or later.
 - Node.js 20.19 or a later 20.x release, or 22.12 or later, as Vite 8
   requires. Node 21 is not supported.
 - A PostgreSQL database, either local or hosted. `.env.example` shows a
@@ -204,7 +204,7 @@ There are 29 tests, and they run against a throwaway SQLite database
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull
 request:
 
-- it runs these tests on Python 3.9 and 3.12;
+- it runs these tests on Python 3.10 and 3.12;
 - it builds the frontend.
 
 ## Project structure
