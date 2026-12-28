@@ -14,10 +14,14 @@ from models.transaction import Transaction, TransactionStatus
 from schemas.transaction import TransactionCreate, TransactionResponse
 from services.auth_service import get_current_user, AuthService
 
+import asyncio
 import json
 from datetime import datetime
 
 router = APIRouter(prefix="/transactions", tags=["Transactions"])
+
+# How long a new WebSocket has to send its token before it is closed.
+WS_AUTH_TIMEOUT_S = 10
 
 # Custom JSON encoder to handle UUIDs and Dates for websockets
 class CustomJSONEncoder(json.JSONEncoder):
@@ -37,7 +41,7 @@ class ConnectionManager:
         self.active_connections: Dict[str, List[WebSocket]] = {}
 
     async def connect(self, websocket: WebSocket, user_id: str):
-        await websocket.accept()
+        """Register an already-accepted, authenticated connection."""
         if user_id not in self.active_connections:
             self.active_connections[user_id] = []
         self.active_connections[user_id].append(websocket)
@@ -140,18 +144,23 @@ async def get_transactions(
 
 
 @router.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket, token: str, db: Session = Depends(get_db)):
+async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)):
     """
     WebSocket endpoint for real-time transaction streaming.
-    Authentication is done via 'token' query parameter.
+    The client sends its JWT as the first message, within WS_AUTH_TIMEOUT_S,
+    so the token never appears in the URL or in the server's access log.
     """
+    await websocket.accept()
     try:
+        token = await asyncio.wait_for(websocket.receive_text(), timeout=WS_AUTH_TIMEOUT_S)
         token_data = AuthService.decode_token(token)
         user = db.query(User).filter(User.username == token_data.username).first()
         if not user:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
-    except Exception:
+    except WebSocketDisconnect:
+        return
+    except Exception:  # bad or expired token, timeout, non-text first message
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 

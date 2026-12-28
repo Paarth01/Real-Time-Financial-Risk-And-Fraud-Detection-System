@@ -27,7 +27,12 @@ export default function DashboardPage() {
         const res = await axios.get("http://localhost:8000/api/v1/transactions/", {
           headers: { Authorization: `Bearer ${token}` }
         });
-        setTransactions(res.data);
+        // The live feed may already have delivered transactions while this
+        // request was in flight; keep those instead of overwriting them.
+        setTransactions((prev) => {
+          const ids = new Set(res.data.map((t) => t.id));
+          return [...prev.filter((t) => !ids.has(t.id)), ...res.data].slice(0, 50);
+        });
       } catch (err) {
         console.error("Failed to fetch initial transactions", err);
       }
@@ -37,19 +42,23 @@ export default function DashboardPage() {
     // 2. Connect WebSocket for Real-Time Feed
     const token = localStorage.getItem("access_token");
     if (token) {
-      const wsUrl = `ws://localhost:8000/api/v1/transactions/ws?token=${token}`;
-      wsRef.current = new WebSocket(wsUrl);
+      const ws = new WebSocket("ws://localhost:8000/api/v1/transactions/ws");
+      wsRef.current = ws;
+      // Authenticate with the first message, so the token stays out of the URL
+      // (and out of the server's access log).
+      ws.onopen = () => ws.send(token);
 
-      wsRef.current.onmessage = (event) => {
+      ws.onmessage = (event) => {
         try {
           const newTx = JSON.parse(event.data);
-          setTransactions((prev) => [newTx, ...prev].slice(0, 50)); // Keep latest 50
+          // Keep the latest 50, without duplicating one the snapshot already has.
+          setTransactions((prev) => [newTx, ...prev.filter((t) => t.id !== newTx.id)].slice(0, 50));
         } catch (e) {
           console.error("WS Parse Error:", e);
         }
       };
 
-      wsRef.current.onclose = () => {
+      ws.onclose = () => {
         console.log("WebSocket disconnected");
       };
     }

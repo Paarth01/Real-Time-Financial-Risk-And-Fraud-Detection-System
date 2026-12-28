@@ -25,9 +25,11 @@ report.
 3. It is stored in PostgreSQL with its status (`completed` or `suspicious`)
    and anomaly score.
 4. The API sends it to every dashboard that user has open over a WebSocket
-   (`/api/v1/transactions/ws?token=…`).
-5. The React dashboard loads the user's 50 most recent transactions and then
-   adds each new one as it arrives.
+   (`/api/v1/transactions/ws`). The dashboard sends its token as the first
+   message, so the token never appears in a URL or a server log.
+5. The React dashboard loads the user's 50 most recent transactions and adds
+   each new one as it arrives. Anything the feed delivers while the first load
+   is in flight is kept, not overwritten.
 
 ### Fraud scoring (`backend/services/fraud_service.py`)
 
@@ -92,8 +94,8 @@ flowchart LR
 
 All routes except the health checks and docs are under `/api/v1`.
 `/auth/me` and the REST transaction routes need
-`Authorization: Bearer <token>`; the WebSocket takes the token in the query
-string (`?token=<jwt>`).
+`Authorization: Bearer <token>`. The WebSocket takes the token as its first
+message instead.
 
 | Method | Path | What it does |
 | --- | --- | --- |
@@ -102,7 +104,7 @@ string (`?token=<jwt>`).
 | GET | `/api/v1/auth/me` | The current user's profile |
 | POST | `/api/v1/transactions/` | Score, store and broadcast a transaction (`amount` > 0, `transaction_type` `credit` or `debit`, optional `location`) |
 | GET | `/api/v1/transactions/?limit=50` | The user's most recent transactions |
-| WebSocket | `/api/v1/transactions/ws?token=<jwt>` | Live feed of the user's new transactions. An invalid token is closed with code 1008. |
+| WebSocket | `/api/v1/transactions/ws` | Live feed of the user's new transactions. Send the JWT as the first message within 10 seconds; a missing or invalid token is closed with code 1008. |
 | GET | `/health` | Health check |
 | GET | `/docs` | Interactive API docs |
 
@@ -125,7 +127,8 @@ curl -X POST localhost:8000/api/v1/transactions/ \
 
 - Python 3.9–3.12. The pinned numpy 1.26 and scikit-learn 1.3 have no wheels
   for 3.13 or later.
-- Node.js 20.19+ or 22.12+, as Vite 8 requires.
+- Node.js 20.19 or a later 20.x release, or 22.12 or later, as Vite 8
+  requires. Node 21 is not supported.
 - A PostgreSQL database, either local or hosted. `.env.example` shows a
   Supabase URL.
 
@@ -136,7 +139,8 @@ cd backend
 python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env              # then set DATABASE_URL and SECRET_KEY
+cp .env.example .env              # Windows: copy .env.example .env
+                                  # then set DATABASE_URL and SECRET_KEY
 uvicorn main:app --reload         # API on http://localhost:8000, docs at /docs
 ```
 
@@ -173,20 +177,26 @@ creates (`simulator_bot`; the password is in `simulator.py`).
 ## Testing
 
 ```bash
-pip install pytest
+pip install pytest httpx
 python -m pytest backend/tests    # from the repo root
 ```
 
-`backend/tests/test_fraud_service.py` has 23 tests covering:
+There are 27 tests, and they run against a throwaway SQLite database
+(`conftest.py`), never your real one.
 
-- ordinary and unusual amounts;
-- the flag rate on amounts drawn like the training data;
-- the model's own threshold;
-- both rules;
-- the request schema, which rejects infinite and NaN amounts.
+- **`test_fraud_service.py` (23 tests)** covers:
+  - ordinary and unusual amounts;
+  - the flag rate on amounts drawn like the training data;
+  - the model's own threshold;
+  - both rules;
+  - the request schema, which rejects infinite and NaN amounts.
 
-They pass with the pinned scikit-learn 1.3.2 and with 1.10. There is no CI
-yet, so run them locally.
+  They pass with the pinned scikit-learn 1.3.2 and with 1.10.
+- **`test_websocket.py` (4 tests)** runs the app end to end:
+  - a socket that sends its token first receives new transactions;
+  - a bad token, no token, or a token in the URL is closed with code 1008.
+
+There is no CI yet, so run them locally.
 
 ## Project structure
 
@@ -200,7 +210,7 @@ backend/
   services/              auth (JWT, bcrypt), users, fraud engine
   simulator.py           demo traffic generator
   migrate.py             adds the fraud columns to an older database
-  tests/                 fraud engine tests
+  tests/                 fraud engine and live-feed tests
 frontend/
   src/pages/             Login, Register, Dashboard
   src/context/           auth state (token in localStorage)
@@ -219,7 +229,6 @@ frontend/
 - **Tokens are handled simply.**
   - The JWT is stored in `localStorage`, so a cross-site scripting bug could
     read it.
-  - It is sent to the WebSocket in the query string, where proxies may log it.
   - There are no refresh tokens.
 - **The dashboard's "Active Users" card is a hard-coded placeholder** (1,204,
   "+8.1% this week").
