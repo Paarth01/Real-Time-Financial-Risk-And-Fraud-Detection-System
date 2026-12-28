@@ -148,7 +148,9 @@ async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)
     """
     WebSocket endpoint for real-time transaction streaming.
     The client sends its JWT as the first message, within WS_AUTH_TIMEOUT_S,
-    so the token never appears in the URL or in the server's access log.
+    so the token never appears in the URL or in the server's access log. Once
+    the socket is registered the server sends {"type": "ready"}; every later
+    message is a new transaction.
     """
     await websocket.accept()
     try:
@@ -165,10 +167,17 @@ async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)
         return
 
     user_id_str = str(user.id)
+    # Only the id is needed from here on, so don't hold a pooled DB connection
+    # for the socket's whole life (30 open sockets would exhaust the pool).
+    db.close()
     await manager.connect(websocket, user_id_str)
     try:
+        # The client fetches its snapshot after this, so nothing committed while
+        # it was authenticating can fall between the snapshot and the feed.
+        await websocket.send_json({"type": "ready"})
         while True:
-            # Keep connection alive
-            await websocket.receive_text()
+            await websocket.receive_text()  # keep the connection open
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(websocket, user_id_str)

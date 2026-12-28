@@ -27,9 +27,10 @@ report.
 4. The API sends it to every dashboard that user has open over a WebSocket
    (`/api/v1/transactions/ws`). The dashboard sends its token as the first
    message, so the token never appears in a URL or a server log.
-5. The React dashboard loads the user's 50 most recent transactions and adds
-   each new one as it arrives. Anything the feed delivers while the first load
-   is in flight is kept, not overwritten.
+5. The React dashboard loads the user's 50 most recent transactions, and loads
+   them again once the server confirms the socket is registered, so nothing
+   saved in between is missed. It then adds each new transaction as it arrives,
+   keeping the list newest first with no duplicates.
 
 ### Fraud scoring (`backend/services/fraud_service.py`)
 
@@ -104,7 +105,7 @@ message instead.
 | GET | `/api/v1/auth/me` | The current user's profile |
 | POST | `/api/v1/transactions/` | Score, store and broadcast a transaction (`amount` > 0, `transaction_type` `credit` or `debit`, optional `location`) |
 | GET | `/api/v1/transactions/?limit=50` | The user's most recent transactions |
-| WebSocket | `/api/v1/transactions/ws` | Live feed of the user's new transactions. Send the JWT as the first message within 10 seconds; a missing or invalid token is closed with code 1008. |
+| WebSocket | `/api/v1/transactions/ws` | Live feed of the user's new transactions. Send the JWT as the first message within 10 seconds. The server replies `{"type": "ready"}`, then sends each new transaction. A missing or invalid token is closed with code 1008. |
 | GET | `/health` | Health check |
 | GET | `/docs` | Interactive API docs |
 
@@ -181,7 +182,7 @@ pip install pytest httpx
 python -m pytest backend/tests    # from the repo root
 ```
 
-There are 27 tests, and they run against a throwaway SQLite database
+There are 29 tests, and they run against a throwaway SQLite database
 (`conftest.py`), never your real one.
 
 - **`test_fraud_service.py` (23 tests)** covers:
@@ -192,8 +193,10 @@ There are 27 tests, and they run against a throwaway SQLite database
   - the request schema, which rejects infinite and NaN amounts.
 
   They pass with the pinned scikit-learn 1.3.2 and with 1.10.
-- **`test_websocket.py` (4 tests)** runs the app end to end:
-  - a socket that sends its token first receives new transactions;
+- **`test_websocket.py` (6 tests)** runs the app end to end:
+  - a socket that sends its token first gets `ready`, then new transactions;
+  - an open socket holds no database connection;
+  - a socket is unregistered even when it ends with an error;
   - a bad token, no token, or a token in the URL is closed with code 1008.
 
 There is no CI yet, so run them locally.

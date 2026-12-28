@@ -13,6 +13,17 @@ import {
   Clock
 } from "lucide-react";
 
+// Combine two lists of transactions: no duplicates, newest first, at most 50.
+// Sorting (rather than trusting arrival order) keeps the list right when an
+// older snapshot, a newer snapshot and live events arrive in any order.
+function mergeTransactions(incoming, current) {
+  const byId = new Map();
+  for (const t of [...current, ...incoming]) byId.set(t.id, t);
+  return [...byId.values()]
+    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+    .slice(0, 50);
+}
+
 export default function DashboardPage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -27,12 +38,8 @@ export default function DashboardPage() {
         const res = await axios.get("http://localhost:8000/api/v1/transactions/", {
           headers: { Authorization: `Bearer ${token}` }
         });
-        // The live feed may already have delivered transactions while this
-        // request was in flight; keep those instead of overwriting them.
-        setTransactions((prev) => {
-          const ids = new Set(res.data.map((t) => t.id));
-          return [...prev.filter((t) => !ids.has(t.id)), ...res.data].slice(0, 50);
-        });
+        // Keep anything the live feed delivered while this request was in flight.
+        setTransactions((prev) => mergeTransactions(res.data, prev));
       } catch (err) {
         console.error("Failed to fetch initial transactions", err);
       }
@@ -50,9 +57,14 @@ export default function DashboardPage() {
 
       ws.onmessage = (event) => {
         try {
-          const newTx = JSON.parse(event.data);
-          // Keep the latest 50, without duplicating one the snapshot already has.
-          setTransactions((prev) => [newTx, ...prev.filter((t) => t.id !== newTx.id)].slice(0, 50));
+          const msg = JSON.parse(event.data);
+          if (msg.type === "ready") {
+            // The socket is now registered: fetch again so a transaction saved
+            // between the first fetch and registration isn't missed.
+            fetchTransactions();
+            return;
+          }
+          setTransactions((prev) => mergeTransactions([msg], prev));
         } catch (e) {
           console.error("WS Parse Error:", e);
         }
